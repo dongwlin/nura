@@ -12,6 +12,8 @@ type StatsFeedback = {
 
 type StatsPageProps = {
   isActive?: boolean;
+  shouldWarmLoad?: boolean;
+  onInitialLoadSettled?: () => void;
 };
 
 const STATS_POLL_INTERVAL_MS = 15_000;
@@ -113,7 +115,11 @@ function formatTrendDate(value: string) {
   });
 }
 
-export default function StatsPage({ isActive = true }: StatsPageProps) {
+export default function StatsPage({
+  isActive = true,
+  shouldWarmLoad = false,
+  onInitialLoadSettled,
+}: StatsPageProps) {
   const [todayStats, setTodayStats] = useState<TodayStatsDto>(createEmptyTodayStats);
   const [weekStats, setWeekStats] = useState<WeekStatsDto>(createEmptyWeekStats);
   const [isLoading, setIsLoading] = useState(true);
@@ -121,12 +127,24 @@ export default function StatsPage({ isActive = true }: StatsPageProps) {
   const [feedback, setFeedback] = useState<StatsFeedback | null>(null);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
   const hasLoadedOnceRef = useRef(false);
+  const hasReportedInitialLoadSettledRef = useRef(false);
+  const isInitialLoadInFlightRef = useRef(false);
   const wasActiveRef = useRef(false);
 
-  async function loadStatsData(options?: { showLoading?: boolean; showRefreshing?: boolean; showFeedbackOnError?: boolean }) {
+  async function loadStatsData(options?: {
+    showLoading?: boolean;
+    showRefreshing?: boolean;
+    showFeedbackOnError?: boolean;
+    isInitialLoad?: boolean;
+  }) {
     const showLoading = options?.showLoading ?? false;
     const showRefreshing = options?.showRefreshing ?? !showLoading;
     const showFeedbackOnError = options?.showFeedbackOnError ?? true;
+    const isInitialLoad = options?.isInitialLoad ?? false;
+
+    if (isInitialLoad) {
+      isInitialLoadInFlightRef.current = true;
+    }
 
     if (showLoading) {
       setIsLoading(true);
@@ -159,6 +177,19 @@ export default function StatsPage({ isActive = true }: StatsPageProps) {
       if (showRefreshing) {
         setIsRefreshing(false);
       }
+
+      if (isInitialLoad) {
+        isInitialLoadInFlightRef.current = false;
+
+        if (!hasReportedInitialLoadSettledRef.current) {
+          hasReportedInitialLoadSettledRef.current = true;
+          onInitialLoadSettled?.();
+        }
+
+        if (!hasLoadedOnceRef.current && isActive && !showFeedbackOnError) {
+          void loadStatsData({ showLoading: true });
+        }
+      }
     }
   }
 
@@ -175,12 +206,29 @@ export default function StatsPage({ isActive = true }: StatsPageProps) {
     wasActiveRef.current = true;
 
     if (!hasLoadedOnceRef.current) {
-      void loadStatsData({ showLoading: true, showRefreshing: false });
+      if (isInitialLoadInFlightRef.current) {
+        return;
+      }
+
+      void loadStatsData({ showLoading: true, showRefreshing: false, isInitialLoad: true });
       return;
     }
 
     void loadStatsData({ showRefreshing: false, showFeedbackOnError: false });
   }, [isActive]);
+
+  useEffect(() => {
+    if (!shouldWarmLoad || isActive || hasLoadedOnceRef.current || isInitialLoadInFlightRef.current) {
+      return;
+    }
+
+    void loadStatsData({
+      showLoading: true,
+      showRefreshing: false,
+      showFeedbackOnError: false,
+      isInitialLoad: true,
+    });
+  }, [isActive, shouldWarmLoad]);
 
   useEffect(() => {
     if (!isActive) {

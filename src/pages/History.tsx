@@ -19,6 +19,8 @@ type HistoryFeedback = {
 
 type HistoryPageProps = {
   isActive?: boolean;
+  shouldWarmLoad?: boolean;
+  onInitialLoadSettled?: () => void;
 };
 
 const HISTORY_PAGE_SIZE = 50;
@@ -178,7 +180,11 @@ function ReminderHistoryList({ entries }: { entries: ReminderHistoryDto[] }) {
   );
 }
 
-export default function HistoryPage({ isActive = true }: HistoryPageProps) {
+export default function HistoryPage({
+  isActive = true,
+  shouldWarmLoad = false,
+  onInitialLoadSettled,
+}: HistoryPageProps) {
   const [activityLogs, setActivityLogs] = useState<ActivityLogDto[]>([]);
   const [reminderHistory, setReminderHistory] = useState<ReminderHistoryDto[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -186,12 +192,24 @@ export default function HistoryPage({ isActive = true }: HistoryPageProps) {
   const [feedback, setFeedback] = useState<HistoryFeedback | null>(null);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
   const hasLoadedOnceRef = useRef(false);
+  const hasReportedInitialLoadSettledRef = useRef(false);
+  const isInitialLoadInFlightRef = useRef(false);
   const wasActiveRef = useRef(false);
 
-  async function loadHistoryData(options?: { showLoading?: boolean; showRefreshing?: boolean; showFeedbackOnError?: boolean }) {
+  async function loadHistoryData(options?: {
+    showLoading?: boolean;
+    showRefreshing?: boolean;
+    showFeedbackOnError?: boolean;
+    isInitialLoad?: boolean;
+  }) {
     const showLoading = options?.showLoading ?? false;
     const showRefreshing = options?.showRefreshing ?? !showLoading;
     const showFeedbackOnError = options?.showFeedbackOnError ?? true;
+    const isInitialLoad = options?.isInitialLoad ?? false;
+
+    if (isInitialLoad) {
+      isInitialLoadInFlightRef.current = true;
+    }
 
     if (showLoading) {
       setIsLoading(true);
@@ -225,6 +243,19 @@ export default function HistoryPage({ isActive = true }: HistoryPageProps) {
       if (showRefreshing) {
         setIsRefreshing(false);
       }
+
+      if (isInitialLoad) {
+        isInitialLoadInFlightRef.current = false;
+
+        if (!hasReportedInitialLoadSettledRef.current) {
+          hasReportedInitialLoadSettledRef.current = true;
+          onInitialLoadSettled?.();
+        }
+
+        if (!hasLoadedOnceRef.current && isActive && !showFeedbackOnError) {
+          void loadHistoryData({ showLoading: true });
+        }
+      }
     }
   }
 
@@ -241,12 +272,29 @@ export default function HistoryPage({ isActive = true }: HistoryPageProps) {
     wasActiveRef.current = true;
 
     if (!hasLoadedOnceRef.current) {
-      void loadHistoryData({ showLoading: true, showRefreshing: false });
+      if (isInitialLoadInFlightRef.current) {
+        return;
+      }
+
+      void loadHistoryData({ showLoading: true, showRefreshing: false, isInitialLoad: true });
       return;
     }
 
     void loadHistoryData({ showRefreshing: false, showFeedbackOnError: false });
   }, [isActive]);
+
+  useEffect(() => {
+    if (!shouldWarmLoad || isActive || hasLoadedOnceRef.current || isInitialLoadInFlightRef.current) {
+      return;
+    }
+
+    void loadHistoryData({
+      showLoading: true,
+      showRefreshing: false,
+      showFeedbackOnError: false,
+      isInitialLoad: true,
+    });
+  }, [isActive, shouldWarmLoad]);
 
   useEffect(() => {
     if (!isActive) {

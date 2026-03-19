@@ -16,6 +16,8 @@ type DashboardFeedback = {
 
 type DashboardPageProps = {
   isActive?: boolean;
+  shouldWarmLoad?: boolean;
+  onInitialLoadSettled?: () => void;
 };
 
 type ReminderStatusKind = "normal" | "quiet" | "paused" | "snoozed" | "due" | "disabled";
@@ -382,7 +384,11 @@ function pickSnoozeTarget(
   return sortedCandidates[0]?.type ?? null;
 }
 
-export default function DashboardPage({ isActive = true }: DashboardPageProps) {
+export default function DashboardPage({
+  isActive = true,
+  shouldWarmLoad = false,
+  onInitialLoadSettled,
+}: DashboardPageProps) {
   const [settings, setSettings] = useState<SettingsDto>(createEmptySettings);
   const [todayStats, setTodayStats] = useState<TodayStatsDto>(createEmptyTodayStats);
   const [reminderStates, setReminderStates] = useState<ReminderStateDto[]>([]);
@@ -393,6 +399,8 @@ export default function DashboardPage({ isActive = true }: DashboardPageProps) {
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
   const hasLoadedOnceRef = useRef(false);
+  const hasReportedInitialLoadSettledRef = useRef(false);
+  const isInitialLoadInFlightRef = useRef(false);
   const wasActiveRef = useRef(false);
   const mutationVersionRef = useRef(0);
 
@@ -400,11 +408,17 @@ export default function DashboardPage({ isActive = true }: DashboardPageProps) {
     showLoading?: boolean;
     showRefreshing?: boolean;
     showFeedbackOnError?: boolean;
+    isInitialLoad?: boolean;
   }) {
     const showLoading = options?.showLoading ?? false;
     const showRefreshing = options?.showRefreshing ?? false;
     const showFeedbackOnError = options?.showFeedbackOnError ?? true;
+    const isInitialLoad = options?.isInitialLoad ?? false;
     const mutationVersion = mutationVersionRef.current;
+
+    if (isInitialLoad) {
+      isInitialLoadInFlightRef.current = true;
+    }
 
     if (showLoading) {
       setIsLoading(true);
@@ -453,6 +467,19 @@ export default function DashboardPage({ isActive = true }: DashboardPageProps) {
       if (showRefreshing) {
         setIsRefreshing(false);
       }
+
+      if (isInitialLoad) {
+        isInitialLoadInFlightRef.current = false;
+
+        if (!hasReportedInitialLoadSettledRef.current) {
+          hasReportedInitialLoadSettledRef.current = true;
+          onInitialLoadSettled?.();
+        }
+
+        if (!hasLoadedOnceRef.current && isActive && !showFeedbackOnError) {
+          void loadDashboardData({ showLoading: true });
+        }
+      }
     }
   }
 
@@ -492,12 +519,28 @@ export default function DashboardPage({ isActive = true }: DashboardPageProps) {
     wasActiveRef.current = true;
 
     if (!hasLoadedOnceRef.current) {
-      void loadDashboardData({ showLoading: true });
+      if (isInitialLoadInFlightRef.current) {
+        return;
+      }
+
+      void loadDashboardData({ showLoading: true, isInitialLoad: true });
       return;
     }
 
     void loadDashboardData({ showFeedbackOnError: false });
   }, [isActive]);
+
+  useEffect(() => {
+    if (!shouldWarmLoad || isActive || hasLoadedOnceRef.current || isInitialLoadInFlightRef.current) {
+      return;
+    }
+
+    void loadDashboardData({
+      showLoading: true,
+      showFeedbackOnError: false,
+      isInitialLoad: true,
+    });
+  }, [isActive, shouldWarmLoad]);
 
   useEffect(() => {
     if (!isActive) {

@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Card, CardBody, Tab, Tabs } from "@heroui/react";
 import "./tailwind.css";
 import "./App.css";
@@ -15,6 +15,8 @@ type PageKey = "dashboard" | "settings" | "history" | "stats";
 
 type PageComponentProps = {
   isActive?: boolean;
+  shouldWarmLoad?: boolean;
+  onInitialLoadSettled?: () => void;
 };
 
 type PageDefinition = {
@@ -29,6 +31,7 @@ type AppProps = {
 };
 
 const PAGE_ORDER: PageKey[] = ["dashboard", "settings", "history", "stats"];
+const PAGE_WARM_LOAD_ORDER: PageKey[] = ["dashboard", "settings", "history", "stats"];
 
 const PAGE_DEFINITIONS: Record<PageKey, PageDefinition> = {
   dashboard: {
@@ -59,7 +62,35 @@ const PAGE_DEFINITIONS: Record<PageKey, PageDefinition> = {
 
 function MainWindowApp() {
   const [activePage, setActivePage] = useState<PageKey>("dashboard");
+  const [warmLoadRequested, setWarmLoadRequested] = useState<Partial<Record<PageKey, true>>>({});
   const activePageDefinition = PAGE_DEFINITIONS[activePage];
+  const settledPagesRef = useRef<Set<PageKey>>(new Set());
+
+  const handlePageInitialLoadSettled = useCallback((pageKey: PageKey) => {
+    if (settledPagesRef.current.has(pageKey)) {
+      return;
+    }
+
+    settledPagesRef.current.add(pageKey);
+
+    const pageIndex = PAGE_WARM_LOAD_ORDER.indexOf(pageKey);
+    const nextPage = PAGE_WARM_LOAD_ORDER[pageIndex + 1];
+
+    if (!nextPage) {
+      return;
+    }
+
+    setWarmLoadRequested((currentWarmLoadRequested) => {
+      if (currentWarmLoadRequested[nextPage]) {
+        return currentWarmLoadRequested;
+      }
+
+      return {
+        ...currentWarmLoadRequested,
+        [nextPage]: true,
+      };
+    });
+  }, []);
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -95,7 +126,13 @@ function MainWindowApp() {
                 return (
                   <Tab key={pageKey} title={page.navLabel}>
                     <div>
-                      <PageComponent isActive={activePage === pageKey} />
+                      <PageComponent
+                        isActive={activePage === pageKey}
+                        shouldWarmLoad={Boolean(warmLoadRequested[pageKey])}
+                        onInitialLoadSettled={() => {
+                          handlePageInitialLoadSettled(pageKey);
+                        }}
+                      />
                     </div>
                   </Tab>
                 );

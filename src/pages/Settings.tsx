@@ -12,6 +12,8 @@ type SettingsFeedback = {
 
 type SettingsPageProps = {
   isActive?: boolean;
+  shouldWarmLoad?: boolean;
+  onInitialLoadSettled?: () => void;
 };
 
 type DataClearAction = "all" | "today";
@@ -123,7 +125,11 @@ function parseNumberInput(value: string) {
   return value === "" ? Number.NaN : Number(value);
 }
 
-export default function SettingsPage({ isActive = true }: SettingsPageProps) {
+export default function SettingsPage({
+  isActive = true,
+  shouldWarmLoad = false,
+  onInitialLoadSettled,
+}: SettingsPageProps) {
   const [settings, setSettings] = useState<SettingsDto | null>(null);
   const [draft, setDraft] = useState<UpdateSettingsInput | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -133,12 +139,24 @@ export default function SettingsPage({ isActive = true }: SettingsPageProps) {
   const [isClearingData, setIsClearingData] = useState(false);
   const [feedback, setFeedback] = useState<SettingsFeedback | null>(null);
   const hasLoadedOnceRef = useRef(false);
+  const hasReportedInitialLoadSettledRef = useRef(false);
+  const isInitialLoadInFlightRef = useRef(false);
   const wasActiveRef = useRef(false);
 
-  async function loadSettings(options?: { showLoading?: boolean; showRefreshing?: boolean; showFeedbackOnError?: boolean }) {
+  async function loadSettings(options?: {
+    showLoading?: boolean;
+    showRefreshing?: boolean;
+    showFeedbackOnError?: boolean;
+    isInitialLoad?: boolean;
+  }) {
     const showLoading = options?.showLoading ?? false;
     const showRefreshing = options?.showRefreshing ?? !showLoading;
     const showFeedbackOnError = options?.showFeedbackOnError ?? true;
+    const isInitialLoad = options?.isInitialLoad ?? false;
+
+    if (isInitialLoad) {
+      isInitialLoadInFlightRef.current = true;
+    }
 
     if (showLoading) {
       setIsLoading(true);
@@ -168,6 +186,19 @@ export default function SettingsPage({ isActive = true }: SettingsPageProps) {
 
       if (showRefreshing) {
         setIsRefreshing(false);
+      }
+
+      if (isInitialLoad) {
+        isInitialLoadInFlightRef.current = false;
+
+        if (!hasReportedInitialLoadSettledRef.current) {
+          hasReportedInitialLoadSettledRef.current = true;
+          onInitialLoadSettled?.();
+        }
+
+        if (!hasLoadedOnceRef.current && isActive && !showFeedbackOnError) {
+          void loadSettings({ showLoading: true });
+        }
       }
     }
   }
@@ -279,7 +310,11 @@ export default function SettingsPage({ isActive = true }: SettingsPageProps) {
     wasActiveRef.current = true;
 
     if (!hasLoadedOnceRef.current) {
-      void loadSettings({ showLoading: true, showRefreshing: false });
+      if (isInitialLoadInFlightRef.current) {
+        return;
+      }
+
+      void loadSettings({ showLoading: true, showRefreshing: false, isInitialLoad: true });
       return;
     }
 
@@ -289,6 +324,27 @@ export default function SettingsPage({ isActive = true }: SettingsPageProps) {
 
     void loadSettings({ showRefreshing: false, showFeedbackOnError: false });
   }, [isActive, hasUnsavedChanges, isSaving, isClearingData]);
+
+  useEffect(() => {
+    if (
+      !shouldWarmLoad ||
+      isActive ||
+      hasLoadedOnceRef.current ||
+      isInitialLoadInFlightRef.current ||
+      hasUnsavedChanges ||
+      isSaving ||
+      isClearingData
+    ) {
+      return;
+    }
+
+    void loadSettings({
+      showLoading: true,
+      showRefreshing: false,
+      showFeedbackOnError: false,
+      isInitialLoad: true,
+    });
+  }, [hasUnsavedChanges, isActive, isClearingData, isSaving, shouldWarmLoad]);
 
   useEffect(() => {
     if (!isActive) {
