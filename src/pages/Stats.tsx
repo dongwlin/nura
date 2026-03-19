@@ -1,5 +1,5 @@
 import { Progress } from "@heroui/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getTodayStats, getWeekStats } from "../services/statsApi";
 import type { TodayStatsDto, WeekStatsDto } from "../types/stats";
 import { pageLayouts, pageStyles } from "./pageClassNames";
@@ -8,6 +8,10 @@ import { PageBanner, PageButton, PageChip, PageMetricCard, PageSection } from ".
 type StatsFeedback = {
   tone: "success" | "error";
   message: string;
+};
+
+type StatsPageProps = {
+  isActive?: boolean;
 };
 
 const STATS_POLL_INTERVAL_MS = 15_000;
@@ -109,13 +113,15 @@ function formatTrendDate(value: string) {
   });
 }
 
-export default function StatsPage() {
+export default function StatsPage({ isActive = true }: StatsPageProps) {
   const [todayStats, setTodayStats] = useState<TodayStatsDto>(createEmptyTodayStats);
   const [weekStats, setWeekStats] = useState<WeekStatsDto>(createEmptyWeekStats);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [feedback, setFeedback] = useState<StatsFeedback | null>(null);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
+  const hasLoadedOnceRef = useRef(false);
+  const wasActiveRef = useRef(false);
 
   async function loadStatsData(options?: { showLoading?: boolean; showRefreshing?: boolean; showFeedbackOnError?: boolean }) {
     const showLoading = options?.showLoading ?? false;
@@ -137,6 +143,7 @@ export default function StatsPage() {
       setWeekStats(nextWeekStats);
       setLastRefreshedAt(new Date().toISOString());
       setFeedback(null);
+      hasLoadedOnceRef.current = true;
       return true;
     } catch (error) {
       if (showFeedbackOnError) {
@@ -156,10 +163,30 @@ export default function StatsPage() {
   }
 
   useEffect(() => {
-    void loadStatsData({ showLoading: true, showRefreshing: false });
-  }, []);
+    if (!isActive) {
+      wasActiveRef.current = false;
+      return;
+    }
+
+    if (wasActiveRef.current) {
+      return;
+    }
+
+    wasActiveRef.current = true;
+
+    if (!hasLoadedOnceRef.current) {
+      void loadStatsData({ showLoading: true, showRefreshing: false });
+      return;
+    }
+
+    void loadStatsData({ showRefreshing: false, showFeedbackOnError: false });
+  }, [isActive]);
 
   useEffect(() => {
+    if (!isActive) {
+      return;
+    }
+
     const timerId = window.setInterval(() => {
       void loadStatsData({ showRefreshing: false, showFeedbackOnError: false });
     }, STATS_POLL_INTERVAL_MS);
@@ -167,7 +194,7 @@ export default function StatsPage() {
     return () => {
       window.clearInterval(timerId);
     };
-  }, []);
+  }, [isActive]);
 
   const trendTotalCompleted = weekStats.dailyTrend.reduce((sum, point) => sum + point.totalCompletedCount, 0);
   const activeTrendDays = weekStats.dailyTrend.filter((point) => point.totalCompletedCount > 0).length;

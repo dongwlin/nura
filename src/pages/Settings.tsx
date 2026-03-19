@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { clearAllData, clearTodayData, getSettings, updateSettings } from "../services/settingsApi";
 import type { SettingsDto, UpdateSettingsInput } from "../types/settings";
@@ -8,6 +8,10 @@ import { PageBanner, PageButton, PageChip, PageInput, PageSection, PageSwitch } 
 type SettingsFeedback = {
   tone: "success" | "error";
   message: string;
+};
+
+type SettingsPageProps = {
+  isActive?: boolean;
 };
 
 type DataClearAction = "all" | "today";
@@ -119,7 +123,7 @@ function parseNumberInput(value: string) {
   return value === "" ? Number.NaN : Number(value);
 }
 
-export default function SettingsPage() {
+export default function SettingsPage({ isActive = true }: SettingsPageProps) {
   const [settings, setSettings] = useState<SettingsDto | null>(null);
   const [draft, setDraft] = useState<UpdateSettingsInput | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -128,6 +132,8 @@ export default function SettingsPage() {
   const [pendingDataClearAction, setPendingDataClearAction] = useState<DataClearAction | null>(null);
   const [isClearingData, setIsClearingData] = useState(false);
   const [feedback, setFeedback] = useState<SettingsFeedback | null>(null);
+  const hasLoadedOnceRef = useRef(false);
+  const wasActiveRef = useRef(false);
 
   async function loadSettings(options?: { showLoading?: boolean; showRefreshing?: boolean; showFeedbackOnError?: boolean }) {
     const showLoading = options?.showLoading ?? false;
@@ -147,6 +153,7 @@ export default function SettingsPage() {
       setSettings(nextSettings);
       setDraft(toUpdateSettingsInput(nextSettings));
       setFeedback(null);
+      hasLoadedOnceRef.current = true;
       return nextSettings;
     } catch (error) {
       if (showFeedbackOnError) {
@@ -164,10 +171,6 @@ export default function SettingsPage() {
       }
     }
   }
-
-  useEffect(() => {
-    void loadSettings({ showLoading: true, showRefreshing: false });
-  }, []);
 
   function updateDraftValue<K extends keyof UpdateSettingsInput>(field: K, value: UpdateSettingsInput[K]) {
     setDraft((currentDraft) => {
@@ -264,6 +267,34 @@ export default function SettingsPage() {
       : "这会清空按本地当天口径计算的历史与统计记录，不会影响其他日期数据。";
 
   useEffect(() => {
+    if (!isActive) {
+      wasActiveRef.current = false;
+      return;
+    }
+
+    if (wasActiveRef.current) {
+      return;
+    }
+
+    wasActiveRef.current = true;
+
+    if (!hasLoadedOnceRef.current) {
+      void loadSettings({ showLoading: true, showRefreshing: false });
+      return;
+    }
+
+    if (hasUnsavedChanges || isSaving || isClearingData) {
+      return;
+    }
+
+    void loadSettings({ showRefreshing: false, showFeedbackOnError: false });
+  }, [isActive, hasUnsavedChanges, isSaving, isClearingData]);
+
+  useEffect(() => {
+    if (!isActive) {
+      return;
+    }
+
     if (hasUnsavedChanges || isSaving || isClearingData) {
       return;
     }
@@ -275,7 +306,7 @@ export default function SettingsPage() {
     return () => {
       window.clearInterval(timerId);
     };
-  }, [hasUnsavedChanges, isSaving, isClearingData]);
+  }, [hasUnsavedChanges, isSaving, isClearingData, isActive]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

@@ -13,11 +13,15 @@ import { useSystemTheme } from "./useSystemTheme";
 
 type PageKey = "dashboard" | "settings" | "history" | "stats";
 
+type PageComponentProps = {
+  isActive?: boolean;
+};
+
 type PageDefinition = {
   navLabel: string;
   title: string;
   description: string;
-  component: ComponentType;
+  component: ComponentType<PageComponentProps>;
 };
 
 type AppProps = {
@@ -78,6 +82,7 @@ function MainWindowApp() {
               aria-label="主导航"
               color="primary"
               variant="underlined"
+              destroyInactiveTabPanel={false}
               selectedKey={activePage}
               onSelectionChange={(key) => {
                 setActivePage(String(key) as PageKey);
@@ -90,7 +95,7 @@ function MainWindowApp() {
                 return (
                   <Tab key={pageKey} title={page.navLabel}>
                     <div>
-                      <PageComponent />
+                      <PageComponent isActive={activePage === pageKey} />
                     </div>
                   </Tab>
                 );

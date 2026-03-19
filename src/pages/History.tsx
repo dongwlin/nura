@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getRecentLogs, getRecentReminders } from "../services/historyApi";
 import type {
   ActivityLogDto,
@@ -15,6 +15,10 @@ import { PageBanner, PageButton, PageChip, PageSection } from "./pageHeroUi";
 type HistoryFeedback = {
   tone: "success" | "error";
   message: string;
+};
+
+type HistoryPageProps = {
+  isActive?: boolean;
 };
 
 const HISTORY_PAGE_SIZE = 50;
@@ -174,13 +178,15 @@ function ReminderHistoryList({ entries }: { entries: ReminderHistoryDto[] }) {
   );
 }
 
-export default function HistoryPage() {
+export default function HistoryPage({ isActive = true }: HistoryPageProps) {
   const [activityLogs, setActivityLogs] = useState<ActivityLogDto[]>([]);
   const [reminderHistory, setReminderHistory] = useState<ReminderHistoryDto[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [feedback, setFeedback] = useState<HistoryFeedback | null>(null);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
+  const hasLoadedOnceRef = useRef(false);
+  const wasActiveRef = useRef(false);
 
   async function loadHistoryData(options?: { showLoading?: boolean; showRefreshing?: boolean; showFeedbackOnError?: boolean }) {
     const showLoading = options?.showLoading ?? false;
@@ -205,6 +211,7 @@ export default function HistoryPage() {
       setReminderHistory(sortByTimestampDesc(nextReminderHistory, (entry) => entry.triggeredAt));
       setLastRefreshedAt(new Date().toISOString());
       setFeedback(null);
+      hasLoadedOnceRef.current = true;
     } catch (error) {
       if (showFeedbackOnError) {
         setFeedback({
@@ -222,10 +229,30 @@ export default function HistoryPage() {
   }
 
   useEffect(() => {
-    void loadHistoryData({ showLoading: true, showRefreshing: false });
-  }, []);
+    if (!isActive) {
+      wasActiveRef.current = false;
+      return;
+    }
+
+    if (wasActiveRef.current) {
+      return;
+    }
+
+    wasActiveRef.current = true;
+
+    if (!hasLoadedOnceRef.current) {
+      void loadHistoryData({ showLoading: true, showRefreshing: false });
+      return;
+    }
+
+    void loadHistoryData({ showRefreshing: false, showFeedbackOnError: false });
+  }, [isActive]);
 
   useEffect(() => {
+    if (!isActive) {
+      return;
+    }
+
     const timerId = window.setInterval(() => {
       void loadHistoryData({ showRefreshing: false, showFeedbackOnError: false });
     }, HISTORY_POLL_INTERVAL_MS);
@@ -233,7 +260,7 @@ export default function HistoryPage() {
     return () => {
       window.clearInterval(timerId);
     };
-  }, []);
+  }, [isActive]);
 
   if (isLoading) {
     return (

@@ -14,6 +14,10 @@ type DashboardFeedback = {
   message: string;
 };
 
+type DashboardPageProps = {
+  isActive?: boolean;
+};
+
 type ReminderStatusKind = "normal" | "quiet" | "paused" | "snoozed" | "due" | "disabled";
 
 type ReminderStatusViewModel = {
@@ -378,7 +382,7 @@ function pickSnoozeTarget(
   return sortedCandidates[0]?.type ?? null;
 }
 
-export default function DashboardPage() {
+export default function DashboardPage({ isActive = true }: DashboardPageProps) {
   const [settings, setSettings] = useState<SettingsDto>(createEmptySettings);
   const [todayStats, setTodayStats] = useState<TodayStatsDto>(createEmptyTodayStats);
   const [reminderStates, setReminderStates] = useState<ReminderStateDto[]>([]);
@@ -388,6 +392,8 @@ export default function DashboardPage() {
   const [feedback, setFeedback] = useState<DashboardFeedback | null>(null);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
+  const hasLoadedOnceRef = useRef(false);
+  const wasActiveRef = useRef(false);
   const mutationVersionRef = useRef(0);
 
   async function loadDashboardData(options?: {
@@ -424,6 +430,7 @@ export default function DashboardPage() {
       setTodayStats(nextTodayStats);
       setLastRefreshedAt(new Date().toISOString());
       setFeedback(null);
+      hasLoadedOnceRef.current = true;
       return true;
     } catch (error) {
       if (mutationVersion !== mutationVersionRef.current) {
@@ -473,10 +480,32 @@ export default function DashboardPage() {
   }
 
   useEffect(() => {
-    void loadDashboardData({ showLoading: true });
-  }, []);
+    if (!isActive) {
+      wasActiveRef.current = false;
+      return;
+    }
+
+    if (wasActiveRef.current) {
+      return;
+    }
+
+    wasActiveRef.current = true;
+
+    if (!hasLoadedOnceRef.current) {
+      void loadDashboardData({ showLoading: true });
+      return;
+    }
+
+    void loadDashboardData({ showFeedbackOnError: false });
+  }, [isActive]);
 
   useEffect(() => {
+    if (!isActive) {
+      return;
+    }
+
+    setNow(new Date());
+
     const timerId = window.setInterval(() => {
       setNow(new Date());
     }, 1000);
@@ -484,9 +513,13 @@ export default function DashboardPage() {
     return () => {
       window.clearInterval(timerId);
     };
-  }, []);
+  }, [isActive]);
 
   useEffect(() => {
+    if (!isActive) {
+      return;
+    }
+
     const timerId = window.setInterval(() => {
       if (activeAction) {
         return;
@@ -498,7 +531,7 @@ export default function DashboardPage() {
     return () => {
       window.clearInterval(timerId);
     };
-  }, [activeAction]);
+  }, [activeAction, isActive]);
 
   const reminderStatesByType = mapReminderStates(reminderStates);
   const waterState = reminderStatesByType.water;
