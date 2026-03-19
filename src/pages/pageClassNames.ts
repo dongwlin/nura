@@ -18,11 +18,11 @@ export const pageStyles = {
   muted: "text-sm leading-6 text-default-600",
   subtle: "text-sm text-default-500",
   value: "text-3xl font-semibold tracking-tight text-foreground lg:text-4xl",
-  itemSurface: "rounded-2xl border border-default-200 bg-content2/80 p-4",
+  itemSurface: "rounded-2xl bg-content2/80 p-4",
   statusRow:
-    "flex flex-col gap-3 rounded-2xl border border-default-200 bg-content2/80 p-4 md:flex-row md:items-start md:justify-between",
+    "flex flex-col gap-3 rounded-2xl bg-content2/80 p-4 md:flex-row md:items-start md:justify-between",
   fieldRow:
-    "flex flex-col gap-4 rounded-2xl border border-default-200 bg-content2/80 p-4 lg:flex-row lg:items-start lg:justify-between",
+    "flex flex-col gap-4 rounded-2xl bg-content2/80 p-4 lg:flex-row lg:items-start lg:justify-between",
   fieldCopy: "flex min-w-0 flex-col gap-1.5",
   fieldControl: "w-full lg:max-w-xs",
   fieldValue: "text-sm font-medium text-default-600",

@@ -818,7 +818,7 @@ export default function SettingsPage({
         </p>
 
         {pendingDataClearAction ? (
-          <div className="space-y-4 rounded-2xl border border-danger/20 bg-danger/10 p-4" role="alert">
+          <div className="space-y-4 rounded-2xl bg-danger/10 p-4" role="alert">
             <div className="space-y-2">
               <p className={pageStyles.label}>{pendingDataClearTitle}</p>
               <p className={pageStyles.muted}>{pendingDataClearDescription}</p>

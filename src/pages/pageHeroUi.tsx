@@ -24,7 +24,7 @@ const pageButtonProps: Record<PageButtonTone, Pick<ButtonProps, "color" | "varia
   ghost: { color: "default", variant: "light" },
   danger: { color: "danger", variant: "solid" },
   dangerGhost: { color: "danger", variant: "flat" },
-  headerGhost: { color: "default", variant: "bordered" },
+  headerGhost: { color: "default", variant: "light" },
 };
 
 const pageButtonBaseClass = "justify-center font-semibold";
@@ -95,7 +95,7 @@ export function PageInput({ classNames, ...props }: PageInputProps) {
   return (
     <Input
       {...props}
-      variant="bordered"
+      variant="flat"
       radius="lg"
       size="lg"
       classNames={{
@@ -152,10 +152,10 @@ export function PageSection({
       <Card
         {...props}
         shadow="sm"
-        className={cx("h-full border border-default-200/70 bg-content1/95", className)}
+        className={cx("h-full bg-content1/95", className)}
       >
         {hasHeader ? (
-          <CardHeader className="flex flex-col gap-4 border-b border-default-100/80 px-5 py-5 sm:flex-row sm:items-start sm:justify-between">
+          <CardHeader className="flex flex-col gap-4 px-5 py-5 sm:flex-row sm:items-start sm:justify-between">
             <div className="space-y-1.5">
               <h3 className="text-lg font-semibold tracking-tight text-foreground">{title}</h3>
               {description ? <p className="text-sm leading-6 text-default-600">{description}</p> : null}
@@ -185,7 +185,7 @@ type PageMetricCardProps = {
 export function PageMetricCard({ title, value, description, badge, className }: PageMetricCardProps) {
   return (
     <article className="h-full">
-      <Card shadow="sm" className={cx("h-full border border-default-200/70 bg-content1/95", className)}>
+      <Card shadow="sm" className={cx("h-full bg-content1/95", className)}>
         <CardBody className="gap-3 p-5">
           <div className="flex items-start justify-between gap-3">
             <span className="text-sm font-semibold text-foreground">{title}</span>
@@ -208,12 +208,12 @@ export function PageBanner({ tone, children }: PageBannerProps) {
   const toneLabel = tone === "success" ? "成功" : "错误";
   const toneClassName =
     tone === "success"
-      ? "border-success/20 bg-success/10"
-      : "border-danger/20 bg-danger/10";
+      ? "bg-success/10"
+      : "bg-danger/10";
   const chipTone = tone === "success" ? "success" : "danger";
 
   return (
-    <Card shadow="sm" className={cx("border", toneClassName)}>
+    <Card shadow="sm" className={cx(toneClassName)}>
       <CardBody className="flex flex-row items-start gap-3 p-4">
         <PageChip tone={chipTone}>{toneLabel}</PageChip>
         <p className="text-sm leading-6 text-foreground">{children}</p>
