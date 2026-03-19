@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { getReminderState, logBreak, logWater, pauseAll, resumeAll, snoozeReminder, triggerTestReminder } from "../services/reminderApi";
+import { getReminderState, logBreak, logWater, pauseAll, resumeAll, snoozeReminder } from "../services/reminderApi";
 import { getSettings } from "../services/settingsApi";
 import { getTodayStats } from "../services/statsApi";
 import type { LogSource } from "../types/log";
@@ -86,6 +86,20 @@ function mapReminderStates(reminderStates: ReminderStateDto[]) {
   }
 
   return mapped;
+}
+
+function getLatestPausedUntil(reminderStates: ReminderStateDto[]) {
+  return reminderStates.reduce<string | null>((latestPausedUntil, reminderState) => {
+    if (!reminderState.isPaused || !reminderState.pausedUntil) {
+      return latestPausedUntil;
+    }
+
+    if (!latestPausedUntil || reminderState.pausedUntil > latestPausedUntil) {
+      return reminderState.pausedUntil;
+    }
+
+    return latestPausedUntil;
+  }, null);
 }
 
 function mergeReminderStates(currentReminderStates: ReminderStateDto[], updates: ReminderStateDto[]) {
@@ -586,6 +600,7 @@ export default function DashboardPage({
     isPauseActive(reminderStatesByType[reminderType], now.toISOString()),
   );
   const isBusy = isRefreshing || activeAction !== null;
+  const pauseActionLabel = anyReminderPaused ? "再加 30 分钟" : "暂停 30 分钟";
 
   async function handleLogWater() {
     setActiveAction("记录喝水");
@@ -656,18 +671,26 @@ export default function DashboardPage({
     }
   }
 
-  async function handlePauseToggle() {
-    const nextActionName = anyReminderPaused ? "恢复提醒" : "暂停 30 分钟";
+  async function handlePause() {
+    const isExtendingPause = anyReminderPaused;
+    const nextActionName = isExtendingPause ? "再加 30 分钟" : "暂停 30 分钟";
 
     setActiveAction(nextActionName);
     setFeedback(null);
 
     try {
-      const nextReminderStates = anyReminderPaused ? await resumeAll() : await pauseAll(30);
+      const nextReminderStates = await pauseAll(30);
+      const nextPausedUntil = getLatestPausedUntil(nextReminderStates);
       applyLocalReminderSync(nextReminderStates);
       setFeedback({
         tone: "success",
-        message: anyReminderPaused ? "已恢复提醒调度。" : "已暂停全部提醒 30 分钟。",
+        message: isExtendingPause
+          ? nextPausedUntil
+            ? `已为全部提醒追加 30 分钟，当前暂停至 ${formatClockTime(nextPausedUntil)}。`
+            : "已为全部提醒追加 30 分钟。"
+          : nextPausedUntil
+            ? `已暂停全部提醒至 ${formatClockTime(nextPausedUntil)}。`
+            : "已暂停全部提醒 30 分钟。",
       });
     } catch (error) {
       setFeedback({
@@ -679,22 +702,21 @@ export default function DashboardPage({
     }
   }
 
-  async function handleTriggerTestReminder() {
-    setActiveAction("测试提醒");
+  async function handleResume() {
+    setActiveAction("恢复提醒");
     setFeedback(null);
 
     try {
-      await triggerTestReminder();
+      const nextReminderStates = await resumeAll();
+      applyLocalReminderSync(nextReminderStates);
       setFeedback({
         tone: "success",
-        message: settings.reminderSoundEnabled
-          ? "已触发一次测试提醒，将显示提醒窗口并播放提示音。"
-          : "已触发一次测试提醒，将显示提醒窗口。当前提醒声音已关闭，本次不会播放提示音。",
+        message: "已恢复提醒调度。",
       });
     } catch (error) {
       setFeedback({
         tone: "error",
-        message: `触发测试提醒失败：${getErrorMessage(error)}`,
+        message: `恢复提醒失败：${getErrorMessage(error)}`,
       });
     } finally {
       setActiveAction(null);
@@ -802,31 +824,33 @@ export default function DashboardPage({
               type="button"
               tone="secondary"
               onClick={() => {
-                void handlePauseToggle();
+                void handlePause();
               }}
               isDisabled={isBusy}
-              isLoading={activeAction === "恢复提醒" || activeAction === "暂停 30 分钟"}
+              isLoading={activeAction === "暂停 30 分钟" || activeAction === "再加 30 分钟"}
             >
-              {anyReminderPaused ? "恢复提醒" : "暂停 30 分钟"}
+              {pauseActionLabel}
             </PageButton>
-            <PageButton
-              type="button"
-              tone="ghost"
-              className="sm:col-span-2"
-              onClick={() => {
-                void handleTriggerTestReminder();
-              }}
-              isDisabled={isBusy}
-              isLoading={activeAction === "测试提醒"}
-            >
-              测试提醒
-            </PageButton>
+            {anyReminderPaused ? (
+              <PageButton
+                type="button"
+                tone="ghost"
+                className="sm:col-span-2"
+                onClick={() => {
+                  void handleResume();
+                }}
+                isDisabled={isBusy}
+                isLoading={activeAction === "恢复提醒"}
+              >
+                恢复提醒
+              </PageButton>
+            ) : null}
           </div>
 
           <p className={pageStyles.muted}>
             {snoozeTarget
               ? `“稍后 10 分钟”将作用于${REMINDER_ACTION_LABELS[snoozeTarget]}提醒。`
-              : "当前没有可延后的提醒，或提醒已处于全局暂停状态。"} 测试提醒不会写入历史记录，会按当前声音开关验证提醒窗口与提示音。
+              : "当前没有可延后的提醒，或提醒已处于全局暂停状态。"} 测试提醒已移至设置页，可在调整声音后单独验证提醒窗口与提示音。
           </p>
         </PageSection>
 

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getReminderState, triggerTestReminder } from "../services/reminderApi";
+import { getReminderState, pauseAll, resumeAll } from "../services/reminderApi";
 import { getSettings } from "../services/settingsApi";
 import { getTodayStats } from "../services/statsApi";
 import type { ReminderStateDto } from "../types/reminder";
@@ -15,7 +15,6 @@ vi.mock("../services/reminderApi", () => ({
   pauseAll: vi.fn(),
   resumeAll: vi.fn(),
   snoozeReminder: vi.fn(),
-  triggerTestReminder: vi.fn(),
 }));
 
 vi.mock("../services/settingsApi", () => ({
@@ -27,7 +26,8 @@ vi.mock("../services/statsApi", () => ({
 }));
 
 const mockedGetReminderState = vi.mocked(getReminderState);
-const mockedTriggerTestReminder = vi.mocked(triggerTestReminder);
+const mockedPauseAll = vi.mocked(pauseAll);
+const mockedResumeAll = vi.mocked(resumeAll);
 const mockedGetSettings = vi.mocked(getSettings);
 const mockedGetTodayStats = vi.mocked(getTodayStats);
 
@@ -74,6 +74,18 @@ const reminderStateFixture: ReminderStateDto[] = [
   },
 ];
 
+const pausedReminderStateFixture: ReminderStateDto[] = reminderStateFixture.map((reminderState) => ({
+  ...reminderState,
+  isPaused: true,
+  pausedUntil: "2026-03-19T08:30:00.000Z",
+}));
+
+const extendedPauseReminderStateFixture: ReminderStateDto[] = pausedReminderStateFixture.map((reminderState) => ({
+  ...reminderState,
+  pausedUntil: "2026-03-19T09:00:00.000Z",
+  updatedAt: "2026-03-19T08:05:00.000Z",
+}));
+
 const todayStatsFixture: TodayStatsDto = {
   waterCompletedCount: 3,
   breakCompletedCount: 2,
@@ -84,12 +96,14 @@ const todayStatsFixture: TodayStatsDto = {
 
 describe("DashboardPage", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(BASE_TIME);
     mockedGetSettings.mockResolvedValue(settingsFixture);
     mockedGetReminderState.mockResolvedValue(reminderStateFixture);
+    mockedPauseAll.mockResolvedValue(pausedReminderStateFixture);
+    mockedResumeAll.mockResolvedValue(reminderStateFixture);
     mockedGetTodayStats.mockResolvedValue(todayStatsFixture);
-    mockedTriggerTestReminder.mockResolvedValue();
   });
 
   afterEach(() => {
@@ -120,15 +134,44 @@ describe("DashboardPage", () => {
     expect(await screen.findAllByText("今天还没有记录")).toHaveLength(2);
   });
 
-  it("triggers a test reminder from the quick actions area", async () => {
+  it("moves the test reminder action out of the dashboard quick actions area", async () => {
     render(<DashboardPage />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "测试提醒" }));
+    expect(await screen.findByText("25 分钟后")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "测试提醒" })).not.toBeInTheDocument();
+  });
+
+  it("shows extend and resume actions when reminders are currently paused", async () => {
+    mockedGetReminderState.mockResolvedValue(pausedReminderStateFixture);
+
+    render(<DashboardPage />);
+
+    expect(await screen.findByRole("button", { name: "再加 30 分钟" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "恢复提醒" })).toBeInTheDocument();
+  });
+
+  it("extends an active pause by 30 minutes from the quick actions area", async () => {
+    mockedGetReminderState.mockResolvedValue(pausedReminderStateFixture);
+    mockedPauseAll.mockResolvedValue(extendedPauseReminderStateFixture);
+
+    render(<DashboardPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "再加 30 分钟" }));
 
     await waitFor(() => {
-      expect(mockedTriggerTestReminder).toHaveBeenCalledTimes(1);
+      expect(mockedPauseAll).toHaveBeenCalledWith(30);
     });
+  });
 
-    expect(await screen.findByText("已触发一次测试提醒，将显示提醒窗口并播放提示音。")).toBeInTheDocument();
+  it("resumes reminders from the quick actions area when currently paused", async () => {
+    mockedGetReminderState.mockResolvedValue(pausedReminderStateFixture);
+
+    render(<DashboardPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "恢复提醒" }));
+
+    await waitFor(() => {
+      expect(mockedResumeAll).toHaveBeenCalledTimes(1);
+    });
   });
 });

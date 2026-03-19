@@ -258,19 +258,28 @@ fn apply_pause_all(
     minutes: i64,
     now_unix_seconds: i64,
 ) -> rusqlite::Result<Vec<ReminderStateDto>> {
-    let (occurred_at, paused_until) =
-        current_and_offset_timestamps(connection, now_unix_seconds, minutes)?;
-
-    ReminderType::ALL
+    let occurred_at = current_timestamp(connection, now_unix_seconds)?;
+    let reminder_states = ReminderType::ALL
         .into_iter()
         .map(|reminder_type| {
-            let Some(mut reminder_state) = repositories
+            repositories
                 .reminder_state()
                 .get(connection, reminder_type)?
-            else {
-                return Err(rusqlite::Error::QueryReturnedNoRows);
-            };
+                .ok_or(rusqlite::Error::QueryReturnedNoRows)
+        })
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let pause_anchor = reminder_states
+        .iter()
+        .filter(|reminder_state| reminder_state.is_paused)
+        .filter_map(|reminder_state| reminder_state.paused_until.as_deref())
+        .filter(|paused_until| *paused_until > occurred_at.as_str())
+        .max()
+        .unwrap_or(occurred_at.as_str());
+    let paused_until = offset_timestamp(connection, pause_anchor, minutes)?;
 
+    reminder_states
+        .into_iter()
+        .map(|mut reminder_state| {
             reminder_state.is_paused = true;
             reminder_state.paused_until = Some(paused_until.clone());
             reminder_state.updated_at = occurred_at.clone();
@@ -344,6 +353,18 @@ fn current_and_offset_timestamps(
             strftime('%Y-%m-%dT%H:%M:%SZ', ?1, 'unixepoch', '+' || ?2 || ' minutes')",
         params![now_unix_seconds, offset_minutes],
         |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+}
+
+fn offset_timestamp(
+    connection: &Connection,
+    timestamp: &str,
+    offset_minutes: i64,
+) -> rusqlite::Result<String> {
+    connection.query_row(
+        "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', ?1, '+' || ?2 || ' minutes')",
+        params![timestamp, offset_minutes],
+        |row| row.get(0),
     )
 }
 
@@ -689,6 +710,42 @@ mod tests {
             Some("2026-01-01T10:30:00Z")
         );
         assert_eq!(break_state.snooze_until, None);
+        assert_eq!(updated_states[1], break_state);
+
+        Ok(())
+    }
+
+    #[test]
+    fn apply_pause_all_should_extend_an_active_pause_window_for_both_reminders(
+    ) -> rusqlite::Result<()> {
+        let connection = setup_connection()?;
+        let repositories = RepositorySet::new();
+
+        apply_pause_all(&connection, &repositories, 30, 1_767_261_600)?;
+        let updated_states = apply_pause_all(&connection, &repositories, 30, 1_767_262_200)?;
+        let water_state = repositories
+            .reminder_state()
+            .get(&connection, ReminderType::Water)?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        let break_state = repositories
+            .reminder_state()
+            .get(&connection, ReminderType::Break)?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+
+        assert_eq!(updated_states.len(), 2);
+        assert!(water_state.is_paused);
+        assert_eq!(
+            water_state.paused_until.as_deref(),
+            Some("2026-01-01T11:00:00Z")
+        );
+        assert_eq!(water_state.updated_at, "2026-01-01T10:10:00Z");
+        assert_eq!(updated_states[0], water_state);
+        assert!(break_state.is_paused);
+        assert_eq!(
+            break_state.paused_until.as_deref(),
+            Some("2026-01-01T11:00:00Z")
+        );
+        assert_eq!(break_state.updated_at, "2026-01-01T10:10:00Z");
         assert_eq!(updated_states[1], break_state);
 
         Ok(())

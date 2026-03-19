@@ -340,6 +340,42 @@ fn pause_all_command_should_pause_both_reminders() {
 }
 
 #[test]
+fn pause_all_command_should_extend_an_existing_pause_window() {
+    let harness = TestHarness::new("pause-all-command-stacked");
+    harness.set_time(ACTION_AT_UNIX_SECONDS);
+
+    reminder::pause_all_action(&harness.app_state, 30)
+        .expect("initial pause_all command should succeed");
+    harness.set_time(ACTION_AT_UNIX_SECONDS + 600);
+
+    let updated_states = reminder::pause_all_action(&harness.app_state, 30)
+        .expect("stacked pause_all command should succeed");
+
+    let stored_states = harness
+        .app_state
+        .database()
+        .with_connection(|connection, repositories| repositories.reminder_state().list(connection))
+        .expect("should inspect persisted stacked pause state");
+
+    assert_eq!(updated_states.len(), 2);
+    assert_eq!(updated_states, stored_states);
+    assert_eq!(updated_states[0].reminder_type, ReminderType::Water);
+    assert!(updated_states[0].is_paused);
+    assert_eq!(
+        updated_states[0].paused_until.as_deref(),
+        Some("2026-01-01T11:00:00Z")
+    );
+    assert_eq!(updated_states[0].updated_at, "2026-01-01T10:10:00Z");
+    assert_eq!(updated_states[1].reminder_type, ReminderType::Break);
+    assert!(updated_states[1].is_paused);
+    assert_eq!(
+        updated_states[1].paused_until.as_deref(),
+        Some("2026-01-01T11:00:00Z")
+    );
+    assert_eq!(updated_states[1].updated_at, "2026-01-01T10:10:00Z");
+}
+
+#[test]
 fn resume_all_command_should_clear_pause_and_restore_active_snooze_due_time() {
     let harness = TestHarness::new("resume-all-command");
     harness.set_time(ACTION_AT_UNIX_SECONDS);

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import { triggerTestReminder } from "../services/reminderApi";
 import { clearAllData, clearTodayData, getSettings, updateSettings } from "../services/settingsApi";
 import type { SettingsDto, UpdateSettingsInput } from "../types/settings";
 import { pageLayouts, pageStyles } from "./pageClassNames";
@@ -135,6 +136,7 @@ export default function SettingsPage({
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isTriggeringTestReminder, setIsTriggeringTestReminder] = useState(false);
   const [pendingDataClearAction, setPendingDataClearAction] = useState<DataClearAction | null>(null);
   const [isClearingData, setIsClearingData] = useState(false);
   const [feedback, setFeedback] = useState<SettingsFeedback | null>(null);
@@ -279,6 +281,32 @@ export default function SettingsPage({
     }
   }
 
+  async function handleTriggerTestReminder() {
+    if (!settings || isBusy) {
+      return;
+    }
+
+    setIsTriggeringTestReminder(true);
+    setFeedback(null);
+
+    try {
+      await triggerTestReminder();
+      setFeedback({
+        tone: "success",
+        message: settings.reminderSoundEnabled
+          ? "已触发一次测试提醒，将显示提醒窗口并播放提示音。"
+          : "已触发一次测试提醒，将显示提醒窗口。当前提醒声音已关闭，本次不会播放提示音。",
+      });
+    } catch (error) {
+      setFeedback({
+        tone: "error",
+        message: `触发测试提醒失败：${getErrorMessage(error)}`,
+      });
+    } finally {
+      setIsTriggeringTestReminder(false);
+    }
+  }
+
   const validationErrors = draft ? validateDraft(draft) : {};
   const hasValidationErrors = Object.keys(validationErrors).length > 0;
   const hasUnsavedChanges = settings && draft ? !isDraftMatchingSettings(settings, draft) : false;
@@ -289,7 +317,7 @@ export default function SettingsPage({
       isValidClockTime(draft.quietEndTime) &&
       draft.quietStartTime === draft.quietEndTime,
   );
-  const isBusy = isLoading || isRefreshing || isSaving || isClearingData;
+  const isBusy = isLoading || isRefreshing || isSaving || isTriggeringTestReminder || isClearingData;
   const isDataClearDisabled = isBusy || hasUnsavedChanges;
   const pendingDataClearTitle = pendingDataClearAction === "all" ? "确认清空全部数据？" : "确认清空今日数据？";
   const pendingDataClearDescription =
@@ -731,6 +759,33 @@ export default function SettingsPage({
           {hasUnsavedChanges
             ? "当前草稿尚未保存。保存后会以后端确认过的结果覆盖本地表单。"
             : `当前表单已与最近一次同步的设置一致（最近保存于 ${formatSavedAt(settings.updatedAt)}）。`}
+        </p>
+      </PageSection>
+
+      <PageSection
+        title="提醒测试"
+        description="用当前已保存的配置触发一次测试提醒，验证提醒窗口与提示音。"
+        badge={<PageChip tone="warning">验证</PageChip>}
+      >
+        <div className={pageLayouts.actionGrid}>
+          <PageButton
+            type="button"
+            tone="secondary"
+            className="sm:col-span-2"
+            onClick={() => {
+              void handleTriggerTestReminder();
+            }}
+            isDisabled={isBusy}
+            isLoading={isTriggeringTestReminder}
+          >
+            测试提醒
+          </PageButton>
+        </div>
+
+        <p className={pageStyles.muted}>
+          {hasUnsavedChanges
+            ? "测试提醒会使用当前已保存的配置；如果你刚修改了声音或其他设置，请先保存后再验证。"
+            : "测试提醒不会写入喝水/起身历史记录，只用于验证提醒窗口与提示音。"}
         </p>
       </PageSection>
 

@@ -1,14 +1,20 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { triggerTestReminder } from "../services/reminderApi";
 import { getSettings, updateSettings } from "../services/settingsApi";
 import type { SettingsDto } from "../types/settings";
 import SettingsPage from "./Settings";
+
+vi.mock("../services/reminderApi", () => ({
+  triggerTestReminder: vi.fn(),
+}));
 
 vi.mock("../services/settingsApi", () => ({
   getSettings: vi.fn(),
   updateSettings: vi.fn(),
 }));
 
+const mockedTriggerTestReminder = vi.mocked(triggerTestReminder);
 const mockedGetSettings = vi.mocked(getSettings);
 const mockedUpdateSettings = vi.mocked(updateSettings);
 
@@ -36,9 +42,11 @@ const savedSettings: SettingsDto = {
 
 describe("SettingsPage", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     mockedGetSettings.mockResolvedValue(savedSettings);
     mockedGetSettings.mockResolvedValueOnce(initialSettings);
     mockedUpdateSettings.mockResolvedValue(savedSettings);
+    mockedTriggerTestReminder.mockResolvedValue();
   });
 
   it("submits edited settings and syncs the saved result back into the form", async () => {
@@ -108,5 +116,17 @@ describe("SettingsPage", () => {
     });
 
     expect(await screen.findByText("设置已保存，并已同步为系统当前状态。")).toBeInTheDocument();
+  });
+
+  it("triggers a test reminder from the settings page", async () => {
+    render(<SettingsPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "测试提醒" }));
+
+    await waitFor(() => {
+      expect(mockedTriggerTestReminder).toHaveBeenCalledTimes(1);
+    });
+
+    expect(await screen.findByText("已触发一次测试提醒，将显示提醒窗口并播放提示音。")).toBeInTheDocument();
   });
 });
