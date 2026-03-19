@@ -98,10 +98,6 @@ function isDraftMatchingSettings(settings: SettingsDto, draft: UpdateSettingsInp
   );
 }
 
-function formatStatusLabel(enabled: boolean) {
-  return enabled ? "已启用" : "已关闭";
-}
-
 function formatSavedAt(timestamp: string) {
   if (!timestamp) {
     return "--";
@@ -312,10 +308,10 @@ export default function SettingsPage({
   const hasUnsavedChanges = settings && draft ? !isDraftMatchingSettings(settings, draft) : false;
   const quietHoursNoEffect = Boolean(
     draft &&
-      draft.quietHoursEnabled &&
-      isValidClockTime(draft.quietStartTime) &&
-      isValidClockTime(draft.quietEndTime) &&
-      draft.quietStartTime === draft.quietEndTime,
+    draft.quietHoursEnabled &&
+    isValidClockTime(draft.quietStartTime) &&
+    isValidClockTime(draft.quietEndTime) &&
+    draft.quietStartTime === draft.quietEndTime,
   );
   const isBusy = isLoading || isRefreshing || isSaving || isTriggeringTestReminder || isClearingData;
   const isDataClearDisabled = isBusy || hasUnsavedChanges;
@@ -499,9 +495,7 @@ export default function SettingsPage({
                   isSelected={draft.waterEnabled}
                   onValueChange={(value) => updateDraftValue("waterEnabled", value)}
                   isDisabled={isBusy}
-                >
-                  {formatStatusLabel(draft.waterEnabled)}
-                </PageSwitch>
+                ></PageSwitch>
               </div>
             </div>
 
@@ -543,9 +537,7 @@ export default function SettingsPage({
                   isSelected={draft.breakEnabled}
                   onValueChange={(value) => updateDraftValue("breakEnabled", value)}
                   isDisabled={isBusy}
-                >
-                  {formatStatusLabel(draft.breakEnabled)}
-                </PageSwitch>
+                ></PageSwitch>
               </div>
             </div>
 
@@ -587,9 +579,7 @@ export default function SettingsPage({
                   isSelected={draft.quietHoursEnabled}
                   onValueChange={(value) => updateDraftValue("quietHoursEnabled", value)}
                   isDisabled={isBusy}
-                >
-                  {formatStatusLabel(draft.quietHoursEnabled)}
-                </PageSwitch>
+                ></PageSwitch>
               </div>
             </div>
 
@@ -649,9 +639,7 @@ export default function SettingsPage({
                   isSelected={draft.idlePauseEnabled}
                   onValueChange={(value) => updateDraftValue("idlePauseEnabled", value)}
                   isDisabled={isBusy}
-                >
-                  {formatStatusLabel(draft.idlePauseEnabled)}
-                </PageSwitch>
+                ></PageSwitch>
               </div>
             </div>
 
@@ -689,9 +677,7 @@ export default function SettingsPage({
                   isSelected={draft.reminderSoundEnabled}
                   onValueChange={(value) => updateDraftValue("reminderSoundEnabled", value)}
                   isDisabled={isBusy}
-                >
-                  {formatStatusLabel(draft.reminderSoundEnabled)}
-                </PageSwitch>
+                ></PageSwitch>
               </div>
             </div>
 
@@ -706,9 +692,7 @@ export default function SettingsPage({
                   isSelected={draft.autoStartEnabled}
                   onValueChange={(value) => updateDraftValue("autoStartEnabled", value)}
                   isDisabled={isBusy}
-                >
-                  {formatStatusLabel(draft.autoStartEnabled)}
-                </PageSwitch>
+                ></PageSwitch>
               </div>
             </div>
           </div>
