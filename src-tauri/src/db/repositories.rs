@@ -348,6 +348,7 @@ impl ReminderStateRepository {
                 "SELECT
                     type,
                     last_completed_at,
+                    schedule_anchor_at,
                     last_reminded_at,
                     next_due_at,
                     is_paused,
@@ -368,6 +369,7 @@ impl ReminderStateRepository {
             "SELECT
                 type,
                 last_completed_at,
+                schedule_anchor_at,
                 last_reminded_at,
                 next_due_at,
                 is_paused,
@@ -395,17 +397,19 @@ impl ReminderStateRepository {
         let updated_rows = connection.execute(
             "UPDATE reminder_state
              SET last_completed_at = ?2,
-                 last_reminded_at = ?3,
-                 next_due_at = ?4,
-                 is_paused = ?5,
-                 paused_until = ?6,
-                 last_snoozed_at = ?7,
-                 snooze_until = ?8,
-                 updated_at = ?9
+                 schedule_anchor_at = ?3,
+                 last_reminded_at = ?4,
+                 next_due_at = ?5,
+                 is_paused = ?6,
+                 paused_until = ?7,
+                 last_snoozed_at = ?8,
+                 snooze_until = ?9,
+                 updated_at = ?10
              WHERE type = ?1",
             params![
                 state.reminder_type.as_str(),
                 state.last_completed_at.as_deref(),
+                state.schedule_anchor_at.as_deref(),
                 state.last_reminded_at.as_deref(),
                 state.next_due_at.as_deref(),
                 state.is_paused,
@@ -713,13 +717,14 @@ fn map_reminder_state_row(row: &Row<'_>) -> rusqlite::Result<ReminderStateDto> {
     Ok(ReminderStateDto {
         reminder_type: parse_reminder_type(row.get(0)?)?,
         last_completed_at: row.get(1)?,
-        last_reminded_at: row.get(2)?,
-        next_due_at: row.get(3)?,
-        is_paused: row.get(4)?,
-        paused_until: row.get(5)?,
-        last_snoozed_at: row.get(6)?,
-        snooze_until: row.get(7)?,
-        updated_at: row.get(8)?,
+        schedule_anchor_at: row.get(2)?,
+        last_reminded_at: row.get(3)?,
+        next_due_at: row.get(4)?,
+        is_paused: row.get(5)?,
+        paused_until: row.get(6)?,
+        last_snoozed_at: row.get(7)?,
+        snooze_until: row.get(8)?,
+        updated_at: row.get(9)?,
     })
 }
 
@@ -935,6 +940,7 @@ mod tests {
             INSERT INTO reminder_state (
                 type,
                 last_completed_at,
+                schedule_anchor_at,
                 last_reminded_at,
                 next_due_at,
                 is_paused,
@@ -943,8 +949,8 @@ mod tests {
                 snooze_until,
                 updated_at
             ) VALUES
-                ('water', '2026-01-01T09:00:00Z', NULL, '2026-01-01T09:45:00Z', 0, NULL, NULL, NULL, '2026-01-01T09:00:00Z'),
-                ('break', '2026-01-01T09:00:00Z', NULL, '2026-01-01T10:00:00Z', 0, NULL, NULL, NULL, '2026-01-01T09:00:00Z');",
+                ('water', '2026-01-01T09:00:00Z', '2026-01-01T09:00:00Z', NULL, '2026-01-01T09:45:00Z', 0, NULL, NULL, NULL, '2026-01-01T09:00:00Z'),
+                ('break', '2026-01-01T09:00:00Z', '2026-01-01T09:00:00Z', NULL, '2026-01-01T10:00:00Z', 0, NULL, NULL, NULL, '2026-01-01T09:00:00Z');",
         )?;
 
         Ok(connection)
@@ -1039,6 +1045,7 @@ mod tests {
             &ReminderStateDto {
                 reminder_type: ReminderType::Water,
                 last_completed_at: Some("2026-01-01T09:12:00Z".to_string()),
+                schedule_anchor_at: Some("2026-01-01T09:12:00Z".to_string()),
                 last_reminded_at: Some("2026-01-01T09:10:00Z".to_string()),
                 next_due_at: Some("2026-01-01T09:57:00Z".to_string()),
                 is_paused: true,
@@ -1052,6 +1059,10 @@ mod tests {
         assert_eq!(updated.reminder_type, ReminderType::Water);
         assert_eq!(
             updated.last_completed_at.as_deref(),
+            Some("2026-01-01T09:12:00Z")
+        );
+        assert_eq!(
+            updated.schedule_anchor_at.as_deref(),
             Some("2026-01-01T09:12:00Z")
         );
         assert_eq!(
@@ -1266,6 +1277,7 @@ mod tests {
         connection.execute(
             "UPDATE reminder_state
              SET last_completed_at = ?1,
+                 schedule_anchor_at = ?1,
                  updated_at = '2026-01-01T08:00:00Z'
              WHERE type = 'water'",
             params![&before_day],
@@ -1273,6 +1285,7 @@ mod tests {
         connection.execute(
             "UPDATE reminder_state
              SET last_completed_at = ?1,
+                 schedule_anchor_at = ?1,
                  updated_at = '2026-01-01T08:00:00Z'
              WHERE type = 'break'",
             params![&in_day],
@@ -1291,8 +1304,16 @@ mod tests {
             water_state.last_completed_at.as_deref(),
             Some(before_day.as_str())
         );
+        assert_eq!(
+            water_state.schedule_anchor_at.as_deref(),
+            Some(before_day.as_str())
+        );
         assert_eq!(water_state.updated_at, "2026-01-01T08:00:00Z");
         assert_eq!(break_state.last_completed_at, None);
+        assert_eq!(
+            break_state.schedule_anchor_at.as_deref(),
+            Some(in_day.as_str())
+        );
         assert_eq!(break_state.updated_at, "2026-01-01T10:00:00Z");
 
         Ok(())

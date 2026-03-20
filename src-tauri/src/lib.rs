@@ -115,6 +115,12 @@ pub fn run() {
                     eprintln!("failed to initialize system tray: {error}");
                 }
 
+                if let Err(error) =
+                    commands::reminder::initialize_startup_schedule_session(app_state.inner())
+                {
+                    eprintln!("failed to initialize reminder schedule session: {error}");
+                }
+
                 let scheduler = app_state.services().scheduler();
                 scheduler.start(app_handle.clone(), app_state.inner().clone());
             }

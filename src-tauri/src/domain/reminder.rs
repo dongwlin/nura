@@ -32,6 +32,7 @@ pub struct ReminderStateDto {
     #[serde(rename = "type")]
     pub reminder_type: ReminderType,
     pub last_completed_at: Option<String>,
+    pub schedule_anchor_at: Option<String>,
     pub last_reminded_at: Option<String>,
     pub next_due_at: Option<String>,
     pub is_paused: bool,

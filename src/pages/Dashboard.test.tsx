@@ -53,6 +53,7 @@ const reminderStateFixture: ReminderStateDto[] = [
   {
     type: "water",
     lastCompletedAt: "2026-03-19T07:30:00.000Z",
+    scheduleAnchorAt: "2026-03-19T07:30:00.000Z",
     lastRemindedAt: null,
     nextDueAt: "2026-03-19T08:25:00.000Z",
     isPaused: false,
@@ -64,6 +65,7 @@ const reminderStateFixture: ReminderStateDto[] = [
   {
     type: "break",
     lastCompletedAt: "2026-03-19T07:00:00.000Z",
+    scheduleAnchorAt: "2026-03-19T07:00:00.000Z",
     lastRemindedAt: null,
     nextDueAt: "2026-03-19T09:00:00.000Z",
     isPaused: false,

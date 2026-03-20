@@ -261,11 +261,8 @@ fn determine_next_due_at(
         }
     }
 
-    let Some(recalculated_due_at) = add_minutes_to_timestamp(
-        connection,
-        state.last_completed_at.as_deref(),
-        interval_minutes,
-    )?
+    let Some(recalculated_due_at) =
+        add_minutes_to_timestamp(connection, scheduling_anchor_at(state), interval_minutes)?
     else {
         return Ok(None);
     };
@@ -286,6 +283,13 @@ fn is_pause_active(state: &ReminderStateDto, now_rfc3339: &str) -> bool {
         Some(paused_until) => paused_until > now_rfc3339,
         None => true,
     }
+}
+
+fn scheduling_anchor_at(state: &ReminderStateDto) -> Option<&str> {
+    state
+        .schedule_anchor_at
+        .as_deref()
+        .or(state.last_completed_at.as_deref())
 }
 
 fn add_minutes_to_timestamp(
@@ -376,6 +380,7 @@ mod tests {
             INSERT INTO reminder_state (
                 type,
                 last_completed_at,
+                schedule_anchor_at,
                 last_reminded_at,
                 next_due_at,
                 is_paused,
@@ -384,8 +389,8 @@ mod tests {
                 snooze_until,
                 updated_at
             ) VALUES
-                ('water', '2026-01-01T09:00:00Z', NULL, '2026-01-01T09:45:00Z', 0, NULL, NULL, NULL, '2026-01-01T09:00:00Z'),
-                ('break', '2026-01-01T09:00:00Z', NULL, '2026-01-01T10:00:00Z', 0, NULL, NULL, NULL, '2026-01-01T09:00:00Z');",
+                ('water', '2026-01-01T09:00:00Z', '2026-01-01T09:00:00Z', NULL, '2026-01-01T09:45:00Z', 0, NULL, NULL, NULL, '2026-01-01T09:00:00Z'),
+                ('break', '2026-01-01T09:00:00Z', '2026-01-01T09:00:00Z', NULL, '2026-01-01T10:00:00Z', 0, NULL, NULL, NULL, '2026-01-01T09:00:00Z');",
         )?;
 
         Ok(connection)
@@ -409,6 +414,7 @@ mod tests {
         let overdue_state = ReminderStateDto {
             reminder_type: ReminderType::Water,
             last_completed_at: Some("2026-01-01T09:00:00Z".to_string()),
+            schedule_anchor_at: Some("2026-01-01T09:00:00Z".to_string()),
             last_reminded_at: None,
             next_due_at: Some("2026-01-01T09:45:00Z".to_string()),
             is_paused: false,
@@ -437,6 +443,7 @@ mod tests {
         let snoozed_state = ReminderStateDto {
             reminder_type: ReminderType::Water,
             last_completed_at: Some("2026-01-01T09:00:00Z".to_string()),
+            schedule_anchor_at: Some("2026-01-01T09:00:00Z".to_string()),
             last_reminded_at: None,
             next_due_at: Some("2026-01-01T09:45:00Z".to_string()),
             is_paused: false,
@@ -588,13 +595,15 @@ mod tests {
 
         connection.execute(
             "UPDATE reminder_state
-             SET last_completed_at = ?1
+             SET last_completed_at = ?1,
+                 schedule_anchor_at = ?1
              WHERE type = 'water'",
             params![&in_day],
         )?;
         connection.execute(
             "UPDATE reminder_state
-             SET last_completed_at = ?1
+             SET last_completed_at = ?1,
+                 schedule_anchor_at = ?1
              WHERE type = 'break'",
             params![&before_day],
         )?;
@@ -682,7 +691,15 @@ mod tests {
 
         assert_eq!(water_state.last_completed_at, None);
         assert_eq!(
+            water_state.schedule_anchor_at.as_deref(),
+            Some(in_day.as_str())
+        );
+        assert_eq!(
             break_state.last_completed_at.as_deref(),
+            Some(before_day.as_str())
+        );
+        assert_eq!(
+            break_state.schedule_anchor_at.as_deref(),
             Some(before_day.as_str())
         );
         assert_eq!(

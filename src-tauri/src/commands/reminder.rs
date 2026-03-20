@@ -118,6 +118,19 @@ pub fn resume_all_action(app_state: &AppState) -> Result<Vec<ReminderStateDto>, 
         .map_err(|error| error.to_string())
 }
 
+pub fn initialize_startup_schedule_session(
+    app_state: &AppState,
+) -> Result<Vec<ReminderStateDto>, String> {
+    let now_unix_seconds = system_time_to_unix_seconds(app_state.clock().now())?;
+
+    app_state
+        .database()
+        .with_transaction(|connection, repositories| {
+            apply_startup_schedule_session(connection, repositories, now_unix_seconds)
+        })
+        .map_err(|error| error.to_string())
+}
+
 pub fn handle_tray_log_action<R: Runtime>(
     app: &AppHandle<R>,
     reminder_type: ReminderType,
@@ -190,6 +203,7 @@ fn apply_completion_log(
     }
 
     reminder_state.last_completed_at = Some(occurred_at.clone());
+    reminder_state.schedule_anchor_at = Some(occurred_at.clone());
     reminder_state.last_snoozed_at = None;
     reminder_state.snooze_until = None;
     reminder_state.next_due_at = Some(next_due_at);
@@ -327,6 +341,42 @@ fn apply_resume_all(
         .collect()
 }
 
+fn apply_startup_schedule_session(
+    connection: &Connection,
+    repositories: &RepositorySet,
+    now_unix_seconds: i64,
+) -> rusqlite::Result<Vec<ReminderStateDto>> {
+    let settings = repositories.settings().get(connection)?;
+
+    ReminderType::ALL
+        .into_iter()
+        .map(|reminder_type| {
+            let Some(mut reminder_state) = repositories
+                .reminder_state()
+                .get(connection, reminder_type)?
+            else {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            };
+            let interval_minutes = interval_minutes_for(&settings, reminder_type);
+            let (schedule_anchor_at, next_due_at) =
+                current_and_offset_timestamps(connection, now_unix_seconds, interval_minutes)?;
+
+            reminder_state.schedule_anchor_at = Some(schedule_anchor_at.clone());
+            reminder_state.last_reminded_at = None;
+            reminder_state.next_due_at = Some(next_due_at);
+            reminder_state.is_paused = false;
+            reminder_state.paused_until = None;
+            reminder_state.last_snoozed_at = None;
+            reminder_state.snooze_until = None;
+            reminder_state.updated_at = schedule_anchor_at;
+
+            repositories
+                .reminder_state()
+                .update(connection, &reminder_state)
+        })
+        .collect()
+}
+
 fn interval_minutes_for(settings: &SettingsDto, reminder_type: ReminderType) -> i64 {
     match reminder_type {
         ReminderType::Water => settings.water_interval_minutes,
@@ -380,7 +430,10 @@ fn system_time_to_unix_seconds(timestamp: SystemTime) -> Result<i64, String> {
 mod tests {
     use rusqlite::Connection;
 
-    use super::{apply_completion_log, apply_pause_all, apply_resume_all, apply_snooze};
+    use super::{
+        apply_completion_log, apply_pause_all, apply_resume_all, apply_snooze,
+        apply_startup_schedule_session,
+    };
     use crate::db::{migrations::MigrationRunner, repositories::RepositorySet};
     use crate::domain::{
         LogAction, LogSource, ReminderHistoryAction, ReminderHistoryStatus, ReminderType,
@@ -425,6 +478,7 @@ mod tests {
             INSERT INTO reminder_state (
                 type,
                 last_completed_at,
+                schedule_anchor_at,
                 last_reminded_at,
                 next_due_at,
                 is_paused,
@@ -433,8 +487,8 @@ mod tests {
                 snooze_until,
                 updated_at
             ) VALUES
-                ('water', '2026-01-01T09:00:00Z', '2026-01-01T09:40:00Z', '2026-01-01T10:10:00Z', 0, NULL, '2026-01-01T09:50:00Z', '2026-01-01T10:10:00Z', '2026-01-01T09:50:00Z'),
-                ('break', '2026-01-01T09:00:00Z', NULL, '2026-01-01T10:00:00Z', 0, NULL, NULL, NULL, '2026-01-01T09:00:00Z');",
+                ('water', '2026-01-01T09:00:00Z', '2026-01-01T09:00:00Z', '2026-01-01T09:40:00Z', '2026-01-01T10:10:00Z', 0, NULL, '2026-01-01T09:50:00Z', '2026-01-01T10:10:00Z', '2026-01-01T09:50:00Z'),
+                ('break', '2026-01-01T09:00:00Z', '2026-01-01T09:00:00Z', NULL, '2026-01-01T10:00:00Z', 0, NULL, NULL, NULL, '2026-01-01T09:00:00Z');",
         )?;
 
         Ok(connection)
@@ -475,6 +529,10 @@ mod tests {
         assert_eq!(updated.reminder_type, ReminderType::Water);
         assert_eq!(
             updated.last_completed_at.as_deref(),
+            Some("2026-01-01T10:00:00Z")
+        );
+        assert_eq!(
+            updated.schedule_anchor_at.as_deref(),
             Some("2026-01-01T10:00:00Z")
         );
         assert_eq!(
@@ -535,6 +593,10 @@ mod tests {
             updated.last_completed_at.as_deref(),
             Some("2026-01-01T10:00:00Z")
         );
+        assert_eq!(
+            updated.schedule_anchor_at.as_deref(),
+            Some("2026-01-01T10:00:00Z")
+        );
         assert_eq!(updated.next_due_at.as_deref(), Some("2026-01-01T11:00:00Z"));
         assert_eq!(updated.last_snoozed_at, None);
         assert_eq!(updated.snooze_until, None);
@@ -588,6 +650,10 @@ mod tests {
         assert_eq!(updated.reminder_type, ReminderType::Water);
         assert_eq!(
             updated.last_completed_at.as_deref(),
+            Some("2026-01-01T09:00:00Z")
+        );
+        assert_eq!(
+            updated.schedule_anchor_at.as_deref(),
             Some("2026-01-01T09:00:00Z")
         );
         assert_eq!(
@@ -652,6 +718,10 @@ mod tests {
         assert_eq!(updated.reminder_type, ReminderType::Break);
         assert_eq!(
             updated.last_completed_at.as_deref(),
+            Some("2026-01-01T09:00:00Z")
+        );
+        assert_eq!(
+            updated.schedule_anchor_at.as_deref(),
             Some("2026-01-01T09:00:00Z")
         );
         assert_eq!(updated.next_due_at.as_deref(), Some("2026-01-01T10:05:00Z"));
@@ -783,6 +853,68 @@ mod tests {
             Some("2026-01-01T10:00:00Z")
         );
         assert_eq!(updated_states[1], break_state);
+
+        Ok(())
+    }
+
+    #[test]
+    fn apply_startup_schedule_session_should_reset_due_times_without_touching_completion_history(
+    ) -> rusqlite::Result<()> {
+        let connection = setup_connection()?;
+        let repositories = RepositorySet::new();
+
+        apply_pause_all(&connection, &repositories, 30, 1_767_261_600)?;
+
+        let updated_states =
+            apply_startup_schedule_session(&connection, &repositories, 1_767_261_900)?;
+        let water_state = repositories
+            .reminder_state()
+            .get(&connection, ReminderType::Water)?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        let break_state = repositories
+            .reminder_state()
+            .get(&connection, ReminderType::Break)?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+
+        assert_eq!(updated_states.len(), 2);
+        assert_eq!(updated_states[0], water_state);
+        assert_eq!(updated_states[1], break_state);
+        assert_eq!(
+            water_state.last_completed_at.as_deref(),
+            Some("2026-01-01T09:00:00Z")
+        );
+        assert_eq!(
+            water_state.schedule_anchor_at.as_deref(),
+            Some("2026-01-01T10:05:00Z")
+        );
+        assert_eq!(water_state.last_reminded_at, None);
+        assert_eq!(
+            water_state.next_due_at.as_deref(),
+            Some("2026-01-01T10:50:00Z")
+        );
+        assert!(!water_state.is_paused);
+        assert_eq!(water_state.paused_until, None);
+        assert_eq!(water_state.last_snoozed_at, None);
+        assert_eq!(water_state.snooze_until, None);
+        assert_eq!(water_state.updated_at, "2026-01-01T10:05:00Z");
+        assert_eq!(
+            break_state.last_completed_at.as_deref(),
+            Some("2026-01-01T09:00:00Z")
+        );
+        assert_eq!(
+            break_state.schedule_anchor_at.as_deref(),
+            Some("2026-01-01T10:05:00Z")
+        );
+        assert_eq!(break_state.last_reminded_at, None);
+        assert_eq!(
+            break_state.next_due_at.as_deref(),
+            Some("2026-01-01T11:05:00Z")
+        );
+        assert!(!break_state.is_paused);
+        assert_eq!(break_state.paused_until, None);
+        assert_eq!(break_state.last_snoozed_at, None);
+        assert_eq!(break_state.snooze_until, None);
+        assert_eq!(break_state.updated_at, "2026-01-01T10:05:00Z");
 
         Ok(())
     }

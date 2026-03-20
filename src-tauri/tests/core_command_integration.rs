@@ -150,6 +150,10 @@ fn log_water_command_should_update_state_and_backfill_latest_shown_reminder() {
         updated.last_completed_at.as_deref(),
         Some("2026-01-01T10:00:00Z")
     );
+    assert_eq!(
+        updated.schedule_anchor_at.as_deref(),
+        Some("2026-01-01T10:00:00Z")
+    );
     assert_eq!(updated.last_reminded_at, None);
     assert_eq!(updated.next_due_at.as_deref(), Some("2026-01-01T10:45:00Z"));
     assert_eq!(updated.last_snoozed_at, None);
@@ -210,6 +214,10 @@ fn log_break_command_should_persist_completion_without_open_reminder_history() {
         updated.last_completed_at.as_deref(),
         Some("2026-01-01T10:00:00Z")
     );
+    assert_eq!(
+        updated.schedule_anchor_at.as_deref(),
+        Some("2026-01-01T10:00:00Z")
+    );
     assert_eq!(updated.last_reminded_at, None);
     assert_eq!(updated.next_due_at.as_deref(), Some("2026-01-01T11:00:00Z"));
     assert_eq!(updated.last_snoozed_at, None);
@@ -264,6 +272,10 @@ fn snooze_reminder_command_should_update_state_without_changing_last_completed_a
     assert_eq!(updated.reminder_type, ReminderType::Water);
     assert_eq!(
         updated.last_completed_at.as_deref(),
+        Some("2026-01-01T09:00:00Z")
+    );
+    assert_eq!(
+        updated.schedule_anchor_at.as_deref(),
         Some("2026-01-01T09:00:00Z")
     );
     assert_eq!(updated.last_reminded_at, None);
@@ -421,5 +433,72 @@ fn resume_all_command_should_clear_pause_and_restore_active_snooze_due_time() {
         updated_states[1].next_due_at.as_deref(),
         Some("2026-01-01T10:00:00Z")
     );
+    assert_eq!(updated_states[1].updated_at, "2026-01-01T10:05:00Z");
+}
+
+#[test]
+fn initialize_startup_schedule_session_should_reset_due_times_from_current_time() {
+    let harness = TestHarness::new("startup-schedule-session");
+    harness.set_time(ACTION_AT_UNIX_SECONDS);
+
+    reminder::snooze_reminder_action(
+        &harness.app_state,
+        ReminderType::Water,
+        20,
+        LogSource::Notification,
+    )
+    .expect("snooze_reminder command should succeed before startup initialization");
+    reminder::pause_all_action(&harness.app_state, 30)
+        .expect("pause_all command should succeed before startup initialization");
+    harness.set_time(RESUME_AT_UNIX_SECONDS);
+
+    let updated_states = reminder::initialize_startup_schedule_session(&harness.app_state)
+        .expect("startup schedule session should succeed");
+
+    let stored_states = harness
+        .app_state
+        .database()
+        .with_connection(|connection, repositories| repositories.reminder_state().list(connection))
+        .expect("should inspect persisted startup session state");
+
+    assert_eq!(updated_states.len(), 2);
+    assert_eq!(updated_states, stored_states);
+    assert_eq!(updated_states[0].reminder_type, ReminderType::Water);
+    assert_eq!(
+        updated_states[0].last_completed_at.as_deref(),
+        Some("2026-01-01T09:00:00Z")
+    );
+    assert_eq!(
+        updated_states[0].schedule_anchor_at.as_deref(),
+        Some("2026-01-01T10:05:00Z")
+    );
+    assert_eq!(updated_states[0].last_reminded_at, None);
+    assert_eq!(
+        updated_states[0].next_due_at.as_deref(),
+        Some("2026-01-01T10:50:00Z")
+    );
+    assert!(!updated_states[0].is_paused);
+    assert_eq!(updated_states[0].paused_until, None);
+    assert_eq!(updated_states[0].last_snoozed_at, None);
+    assert_eq!(updated_states[0].snooze_until, None);
+    assert_eq!(updated_states[0].updated_at, "2026-01-01T10:05:00Z");
+    assert_eq!(updated_states[1].reminder_type, ReminderType::Break);
+    assert_eq!(
+        updated_states[1].last_completed_at.as_deref(),
+        Some("2026-01-01T09:00:00Z")
+    );
+    assert_eq!(
+        updated_states[1].schedule_anchor_at.as_deref(),
+        Some("2026-01-01T10:05:00Z")
+    );
+    assert_eq!(updated_states[1].last_reminded_at, None);
+    assert_eq!(
+        updated_states[1].next_due_at.as_deref(),
+        Some("2026-01-01T11:05:00Z")
+    );
+    assert!(!updated_states[1].is_paused);
+    assert_eq!(updated_states[1].paused_until, None);
+    assert_eq!(updated_states[1].last_snoozed_at, None);
+    assert_eq!(updated_states[1].snooze_until, None);
     assert_eq!(updated_states[1].updated_at, "2026-01-01T10:05:00Z");
 }

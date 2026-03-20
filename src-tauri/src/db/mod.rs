@@ -183,6 +183,7 @@ fn seed_reminder_state(
         "INSERT OR IGNORE INTO reminder_state (
             type,
             last_completed_at,
+            schedule_anchor_at,
             last_reminded_at,
             next_due_at,
             is_paused,
@@ -192,6 +193,7 @@ fn seed_reminder_state(
             updated_at
         ) VALUES (
             ?1,
+            strftime('%Y-%m-%dT%H:%M:%SZ', ?2, 'unixepoch'),
             strftime('%Y-%m-%dT%H:%M:%SZ', ?2, 'unixepoch'),
             NULL,
             strftime('%Y-%m-%dT%H:%M:%SZ', ?3, 'unixepoch'),
@@ -324,6 +326,7 @@ mod tests {
             let water_state = connection.query_row(
                 "SELECT
                     last_completed_at,
+                    schedule_anchor_at,
                     last_reminded_at,
                     next_due_at,
                     is_paused,
@@ -337,19 +340,21 @@ mod tests {
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, i64>(3)?,
-                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, i64>(4)?,
                         row.get::<_, Option<String>>(5)?,
                         row.get::<_, Option<String>>(6)?,
-                        row.get::<_, String>(7)?,
+                        row.get::<_, Option<String>>(7)?,
+                        row.get::<_, String>(8)?,
                     ))
                 },
             )?;
             assert_eq!(
                 water_state,
                 (
+                    "1970-01-01T00:00:00Z".to_string(),
                     "1970-01-01T00:00:00Z".to_string(),
                     None,
                     "1970-01-01T00:45:00Z".to_string(),
@@ -364,6 +369,7 @@ mod tests {
             let break_state = connection.query_row(
                 "SELECT
                     last_completed_at,
+                    schedule_anchor_at,
                     next_due_at,
                     updated_at
                  FROM reminder_state
@@ -374,12 +380,14 @@ mod tests {
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
                     ))
                 },
             )?;
             assert_eq!(
                 break_state,
                 (
+                    "1970-01-01T00:00:00Z".to_string(),
                     "1970-01-01T00:00:00Z".to_string(),
                     "1970-01-01T01:00:00Z".to_string(),
                     "1970-01-01T00:00:00Z".to_string(),
@@ -408,6 +416,7 @@ mod tests {
             connection.execute(
                 "UPDATE reminder_state
                  SET last_completed_at = '1999-01-01T00:00:00Z',
+                     schedule_anchor_at = '1999-01-01T00:00:00Z',
                      next_due_at = '1999-01-01T00:30:00Z',
                      updated_at = '1999-01-01T00:00:00Z'
                  WHERE type = 'water'",
@@ -441,7 +450,7 @@ mod tests {
             assert_eq!(settings, (30, 90, 0, 1, "1999-01-01T00:00:00Z".to_string()));
 
             let water_state = connection.query_row(
-                "SELECT last_completed_at, next_due_at, updated_at
+                "SELECT last_completed_at, schedule_anchor_at, next_due_at, updated_at
                  FROM reminder_state
                  WHERE type = 'water'",
                 [],
@@ -450,6 +459,7 @@ mod tests {
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
                     ))
                 },
             )?;
@@ -457,13 +467,14 @@ mod tests {
                 water_state,
                 (
                     "1999-01-01T00:00:00Z".to_string(),
+                    "1999-01-01T00:00:00Z".to_string(),
                     "1999-01-01T00:30:00Z".to_string(),
                     "1999-01-01T00:00:00Z".to_string(),
                 )
             );
 
             let break_state = connection.query_row(
-                "SELECT last_completed_at, next_due_at, updated_at
+                "SELECT last_completed_at, schedule_anchor_at, next_due_at, updated_at
                  FROM reminder_state
                  WHERE type = 'break'",
                 [],
@@ -472,12 +483,14 @@ mod tests {
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
                     ))
                 },
             )?;
             assert_eq!(
                 break_state,
                 (
+                    "1970-01-01T01:00:00Z".to_string(),
                     "1970-01-01T01:00:00Z".to_string(),
                     "1970-01-01T02:30:00Z".to_string(),
                     "1970-01-01T01:00:00Z".to_string(),

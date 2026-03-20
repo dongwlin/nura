@@ -1,6 +1,7 @@
 use rusqlite::Connection;
 
-const CURRENT_SCHEMA_VERSION: i64 = 2;
+const CURRENT_SCHEMA_VERSION: i64 = 3;
+const REMINDER_SOUND_SETTING_SCHEMA_VERSION: i64 = 2;
 const INITIAL_SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -22,6 +23,7 @@ CREATE TABLE IF NOT EXISTS settings (
 CREATE TABLE IF NOT EXISTS reminder_state (
     type TEXT PRIMARY KEY CHECK (type IN ('water', 'break')),
     last_completed_at TEXT,
+    schedule_anchor_at TEXT,
     last_reminded_at TEXT,
     next_due_at TEXT,
     is_paused INTEGER NOT NULL CHECK (is_paused IN (0, 1)),
@@ -62,6 +64,14 @@ const ADD_REMINDER_SOUND_SETTING_SQL: &str = r#"
 ALTER TABLE settings
     ADD COLUMN reminder_sound_enabled INTEGER NOT NULL DEFAULT 1 CHECK (reminder_sound_enabled IN (0, 1));
 "#;
+const ADD_SCHEDULE_ANCHOR_SQL: &str = r#"
+ALTER TABLE reminder_state
+    ADD COLUMN schedule_anchor_at TEXT;
+
+UPDATE reminder_state
+    SET schedule_anchor_at = last_completed_at
+    WHERE schedule_anchor_at IS NULL;
+"#;
 
 #[derive(Debug, Default)]
 pub struct MigrationRunner;
@@ -74,12 +84,14 @@ impl MigrationRunner {
     pub fn run(&self, connection: &mut Connection) -> rusqlite::Result<()> {
         let current_version = self.current_version(connection)?;
 
-        if current_version == 0 {
-            self.apply_initial_schema(connection)?;
-        }
-
-        if current_version == 1 {
-            self.apply_reminder_sound_setting_migration(connection)?;
+        match current_version {
+            0 => self.apply_initial_schema(connection)?,
+            1 => {
+                self.apply_reminder_sound_setting_migration(connection)?;
+                self.apply_schedule_anchor_migration(connection)?;
+            }
+            2 => self.apply_schedule_anchor_migration(connection)?,
+            _ => {}
         }
 
         Ok(())
@@ -102,6 +114,13 @@ impl MigrationRunner {
     ) -> rusqlite::Result<()> {
         let transaction = connection.transaction()?;
         transaction.execute_batch(ADD_REMINDER_SOUND_SETTING_SQL)?;
+        transaction.pragma_update(None, "user_version", REMINDER_SOUND_SETTING_SCHEMA_VERSION)?;
+        transaction.commit()
+    }
+
+    fn apply_schedule_anchor_migration(&self, connection: &mut Connection) -> rusqlite::Result<()> {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(ADD_SCHEDULE_ANCHOR_SQL)?;
         transaction.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
         transaction.commit()
     }
@@ -127,15 +146,23 @@ mod tests {
             [],
             |row| row.get(0),
         )?;
+        let schedule_anchor_column_count: i64 = connection.query_row(
+            "SELECT COUNT(*)
+             FROM pragma_table_info('reminder_state')
+             WHERE name = 'schedule_anchor_at'",
+            [],
+            |row| row.get(0),
+        )?;
 
         assert_eq!(version, CURRENT_SCHEMA_VERSION);
         assert_eq!(column_count, 1);
+        assert_eq!(schedule_anchor_column_count, 1);
 
         Ok(())
     }
 
     #[test]
-    fn run_should_migrate_version_one_settings_table() -> rusqlite::Result<()> {
+    fn run_should_migrate_version_one_settings_and_reminder_state_tables() -> rusqlite::Result<()> {
         let mut connection = Connection::open_in_memory()?;
         connection.execute_batch(
             "CREATE TABLE settings (
@@ -151,6 +178,17 @@ mod tests {
                 idle_threshold_minutes INTEGER NOT NULL,
                 auto_start_enabled INTEGER NOT NULL CHECK (auto_start_enabled IN (0, 1)),
                 created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE reminder_state (
+                type TEXT PRIMARY KEY CHECK (type IN ('water', 'break')),
+                last_completed_at TEXT,
+                last_reminded_at TEXT,
+                next_due_at TEXT,
+                is_paused INTEGER NOT NULL CHECK (is_paused IN (0, 1)),
+                paused_until TEXT,
+                last_snoozed_at TEXT,
+                snooze_until TEXT,
                 updated_at TEXT NOT NULL
             );
             PRAGMA user_version = 1;
@@ -182,6 +220,27 @@ mod tests {
                 1,
                 '2026-01-01T09:00:00Z',
                 '2026-01-01T09:00:00Z'
+            );
+            INSERT INTO reminder_state (
+                type,
+                last_completed_at,
+                last_reminded_at,
+                next_due_at,
+                is_paused,
+                paused_until,
+                last_snoozed_at,
+                snooze_until,
+                updated_at
+            ) VALUES (
+                'water',
+                '2026-01-01T09:00:00Z',
+                NULL,
+                '2026-01-01T09:45:00Z',
+                0,
+                NULL,
+                NULL,
+                NULL,
+                '2026-01-01T09:00:00Z'
             );",
         )?;
 
@@ -192,10 +251,71 @@ mod tests {
             [],
             |row| row.get(0),
         )?;
+        let schedule_anchor_at: Option<String> = connection.query_row(
+            "SELECT schedule_anchor_at FROM reminder_state WHERE type = 'water'",
+            [],
+            |row| row.get(0),
+        )?;
         let user_version: i64 =
             connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
 
         assert_eq!(reminder_sound_enabled, 1);
+        assert_eq!(schedule_anchor_at.as_deref(), Some("2026-01-01T09:00:00Z"));
+        assert_eq!(user_version, CURRENT_SCHEMA_VERSION);
+
+        Ok(())
+    }
+
+    #[test]
+    fn run_should_migrate_version_two_reminder_state_table() -> rusqlite::Result<()> {
+        let mut connection = Connection::open_in_memory()?;
+        connection.execute_batch(
+            "CREATE TABLE reminder_state (
+                type TEXT PRIMARY KEY CHECK (type IN ('water', 'break')),
+                last_completed_at TEXT,
+                last_reminded_at TEXT,
+                next_due_at TEXT,
+                is_paused INTEGER NOT NULL CHECK (is_paused IN (0, 1)),
+                paused_until TEXT,
+                last_snoozed_at TEXT,
+                snooze_until TEXT,
+                updated_at TEXT NOT NULL
+            );
+            PRAGMA user_version = 2;
+            INSERT INTO reminder_state (
+                type,
+                last_completed_at,
+                last_reminded_at,
+                next_due_at,
+                is_paused,
+                paused_until,
+                last_snoozed_at,
+                snooze_until,
+                updated_at
+            ) VALUES (
+                'break',
+                '2026-01-01T09:00:00Z',
+                NULL,
+                '2026-01-01T10:00:00Z',
+                0,
+                NULL,
+                NULL,
+                NULL,
+                '2026-01-01T09:00:00Z'
+            );",
+        )?;
+
+        MigrationRunner::new().run(&mut connection)?;
+
+        let schedule_anchor_at: Option<String> = connection.query_row(
+            "SELECT schedule_anchor_at FROM reminder_state WHERE type = 'break'",
+            [],
+            |row| row.get(0),
+        )?;
+        let user_version: i64 =
+            connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+
+        assert_eq!(schedule_anchor_at.as_deref(), Some("2026-01-01T09:00:00Z"));
         assert_eq!(user_version, CURRENT_SCHEMA_VERSION);
 
         Ok(())
